@@ -13,4 +13,4 @@ cryptography==50.0.2
 # The positioning review (vibecheck/checks/visibility/positioning.py) calls
 # Claude from /api/visibility when ANTHROPIC_API_KEY is set. Imported lazily,
 # so nothing else needs it.
-anthropic==2.14.0
+anthropic==2.17.0
