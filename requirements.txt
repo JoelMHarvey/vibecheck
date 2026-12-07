@@ -8,7 +8,7 @@
 # its own standard-library Ed25519 (vibecheck/core/ed25519.py), which is
 # correct but not constant-time; on the server, signing uses this audited,
 # constant-time implementation instead. Verification needs neither.
-cryptography==50.0.2
+cryptography==51.0.1
 
 # The positioning review (vibecheck/checks/visibility/positioning.py) calls
 # Claude from /api/visibility when ANTHROPIC_API_KEY is set. Imported lazily,
