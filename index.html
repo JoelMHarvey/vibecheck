@@ -189,11 +189,11 @@
   <section class="info">
     <h2>What it checks</h2>
     <div class="grid">
-      <div class="card"><h3>Leaked keys &amp; secrets</h3><p>Anthropic, OpenAI, Stripe (live vs test), AWS, Google, GitHub, Slack, Telegram, private keys, database URLs with passwords. Secrets in browser code are escalated — every visitor has them.</p></div>
-      <div class="card"><h3>Supabase-aware</h3><p>Hardcoded JWTs are decoded: a service_role key (bypasses all Row Level Security) is critical; an anon key becomes a reminder to verify RLS.</p></div>
-      <div class="card"><h3>Vibe-coding mistakes</h3><p>dangerouslyAllowBrowser, LLM APIs called from the frontend, secrets in VITE_/NEXT_PUBLIC_ variables, .env not gitignored.</p></div>
-      <div class="card"><h3>Classic vulnerabilities</h3><p>SQL built by string interpolation, shell injection, XSS via innerHTML, eval, CORS open to every origin, debug mode left on.</p></div>
-      <div class="card"><h3>Your deployed site</h3><p>Publicly readable .env or .git, published source maps that rebuild your source, missing security headers, plain HTTP, and robots.txt that signposts your admin pages.</p></div>
+      <div class="card"><h3>Leaked keys &amp; secrets</h3><p>Anthropic, OpenAI, OpenRouter, Hugging Face, Groq, Stripe (live vs test), AWS, Google, GitHub, GitLab, npm, SendGrid, Twilio, Slack and Discord webhooks, Telegram, private keys, database URLs with passwords. Secrets in browser code are escalated — every visitor has them.</p></div>
+      <div class="card"><h3>Supabase &amp; Firebase</h3><p>A service_role key is critical; tables your migrations never protect with Row Level Security, RLS turned off, and policies that let anyone write. Firebase rules left open, or on test mode.</p></div>
+      <div class="card"><h3>Vibe-coding mistakes</h3><p>dangerouslyAllowBrowser, LLM APIs called from the frontend, secrets in VITE_/NEXT_PUBLIC_ variables, .env not gitignored, Stripe webhooks that never check the signature.</p></div>
+      <div class="card"><h3>Classic vulnerabilities</h3><p>SQL and NoSQL injection, shell injection, XSS via innerHTML, eval, server-side request forgery, open redirects, path traversal, unsafe deserialization, JWTs not verified, passwords hashed with MD5, tokens from Math.random, CORS open to every origin, debug mode left on, and GitHub Actions that run a stranger's code.</p></div>
+      <div class="card"><h3>Your deployed site</h3><p>Secret keys inside the JavaScript your site serves, publicly readable .env, .git or database dumps, published source maps that rebuild your source, missing security headers, plain HTTP, and robots.txt that signposts your admin pages.</p></div>
       <a class="card" href="/visibility"><h3>Is anyone finding it? →</h3><p>A free check of how your site looks to Google and to AI assistants: blank pages, robots.txt, sitemap, llms.txt, structured data.</p></a>
       <div class="card"><h3>Fix prompts, not jargon</h3><p>Every finding ends with a prompt written for your AI tool — paste it into Cursor, Claude Code, Lovable or Bolt and let it do the fix.</p></div>
     </div>

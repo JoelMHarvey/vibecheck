@@ -28,6 +28,7 @@ from ...core.walker import (  # noqa: F401  (re-exported: scripts and tests impo
     _should_skip_name,
     walk,
 )
+from .filechecks import file_hits, is_supabase_sql, supabase_rls_hits
 from .rules import (
     ENV_NOT_IGNORED,
     JWT_RULE_ID,
@@ -335,6 +336,28 @@ def scan_text(rel_path: str, text: str) -> List[Finding]:
 
         previous_line = line
 
+    lines = text.splitlines()
+    for rule, line_no, line in file_hits(rel_path, text, frontend):
+        previous = lines[line_no - 2] if line_no >= 2 else ""
+        if _suppressed(rule.id, line, previous):
+            continue
+        severity = "info" if in_test else rule.severity
+        findings.append(_make_finding(rule, rel_path, line_no, _sanitize_excerpt(line)[:200], severity))
+
+    return findings
+
+
+def _repo_findings(sql_files: List[Tuple[str, str]]) -> List[Finding]:
+    """Findings that need every file at once (today: Supabase RLS)."""
+    findings: List[Finding] = []
+    texts = dict(sql_files)
+    for rule, rel_path, line_no, line in supabase_rls_hits(sql_files):
+        lines = texts[rel_path].splitlines()
+        previous = lines[line_no - 2] if line_no >= 2 else ""
+        if _suppressed(rule.id, line, previous):
+            continue
+        severity = "info" if is_test_path(PurePosixPath(rel_path)) else rule.severity
+        findings.append(_make_finding(rule, rel_path, line_no, _sanitize_excerpt(line)[:200], severity))
     return findings
 
 
@@ -411,6 +434,7 @@ def scan(root_path: str, exclude: Optional[Iterable[str]] = None) -> ScanResult:
         return _finalize(result)
 
     env_files: List[Path] = []
+    sql_files: List[Tuple[str, str]] = []
     for entry in walk(root, exclude):
         if _is_env_file(entry.path.name):
             env_files.append(entry.path)
@@ -418,6 +442,14 @@ def scan(root_path: str, exclude: Optional[Iterable[str]] = None) -> ScanResult:
             continue
         result.files_scanned += 1
         result.findings.extend(scan_file(entry.path, root))
+        rel = entry.path.relative_to(root).as_posix()
+        if is_supabase_sql(PurePosixPath(rel)):
+            try:
+                sql_files.append((rel, entry.path.read_text(encoding="utf-8", errors="ignore")))
+            except OSError:
+                pass
+
+    result.findings.extend(_repo_findings(sql_files))
 
     for env_file in env_files:
         if not _gitignore_covers(root, env_file.name):
@@ -477,6 +509,7 @@ def scan_files(
     for norm, content in pending:
         result.files_scanned += 1
         result.findings.extend(scan_text(norm, content))
+    result.findings.extend(_repo_findings([(n, c) for n, c in pending if is_supabase_sql(PurePosixPath(n))]))
 
     for name in env_names:
         if not _gitignore_lines_cover(gitignore_lines, name):

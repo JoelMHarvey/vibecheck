@@ -34,18 +34,24 @@ RULE_CATEGORY: Dict[str, str] = {
         "mongodb-uri-credentials", "postgres-uri-credentials", "jwt-secret-hardcoded", "hardcoded-jwt",
         "hardcoded-password", "supabase-service-role-key", "supabase-anon-key", "env-file-not-gitignored",
         "exposed-env-file", "exposed-git-dir", "exposed-aws-credentials", "exposed-config",
+        "ai-provider-api-key", "email-sms-api-key", "package-registry-token", "chat-webhook-url",
+        "database-uri-credentials", "exposed-database-dump", "secret-in-live-bundle",
     )},
     **{r: "exposure" for r in (
         "public-env-var-holds-secret", "dangerously-allow-browser", "llm-api-call-in-frontend",
-        "exposed-source-map",
+        "exposed-source-map", "firebase-rules-open", "supabase-rls-disabled", "supabase-policy-open-write",
+        "supabase-table-without-rls",
     )},
     **{r: "injection" for r in (
         "sql-string-building", "shell-command-interpolation", "subprocess-shell-true",
         "innerhtml-assignment", "innerhtml-untrusted-input", "eval-usage",
+        "unsafe-deserialization", "ssrf-user-url", "open-redirect", "nosql-injection", "path-traversal",
     )},
     **{r: "config" for r in (
         "flask-debug-enabled", "cors-allow-all", "tls-verification-disabled", "missing-hsts", "missing-xcto",
         "missing-csp", "missing-xfo", "cors-wildcard-live", "robots-leaks-paths", "no-https", "site-unreachable",
+        "jwt-verification-disabled", "insecure-random-secret", "weak-password-hash", "cookie-flags-weakened",
+        "stripe-webhook-unverified", "gha-pr-target-checkout", "gha-script-injection",
     )},
 }
 
@@ -58,6 +64,12 @@ GUIDES: Dict[str, str] = {
     "anthropic-api-key": "/guides/openai-api-key-exposed",
     "dangerously-allow-browser": "/guides/openai-api-key-exposed",
     "llm-api-call-in-frontend": "/guides/openai-api-key-exposed",
+    "ai-provider-api-key": "/guides/openai-api-key-exposed",
+    "firebase-rules-open": "/guides/firebase-app-security",
+    "supabase-rls-disabled": "/guides/lovable-app-security",
+    "supabase-policy-open-write": "/guides/lovable-app-security",
+    "supabase-table-without-rls": "/guides/lovable-app-security",
+    "stripe-webhook-unverified": "/guides/stripe-secret-key-exposed",
 }
 SECRET_GUIDE = "/guides/api-key-leaked"
 

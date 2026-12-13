@@ -6,7 +6,7 @@ vibecheck is open source (MIT). It runs on this site, as a command-line tool (`p
 
 ## Checks
 
-- [Security scan](https://www.psychosecurity.io/): leaked API keys, secrets in browser code, Supabase keys, injection, and on a live site exposed .env and .git files, source maps and missing security headers
+- [Security scan](https://www.psychosecurity.io/): leaked API keys, secrets in browser code, Supabase keys and Row Level Security, Firebase rules, Stripe webhooks, injection, and on a live site secret keys in the served JavaScript, exposed .env, .git and database dumps, source maps and missing security headers
 - [Visibility check](https://www.psychosecurity.io/visibility): how a live site looks to search engines and AI crawlers: whether the content is in the HTML, robots.txt, sitemap, llms.txt, structured data, titles and link previews
 - [Check everything](https://www.psychosecurity.io/check): both checks on a live site, side by side
 - [Verify a report or badge](https://www.psychosecurity.io/report): checks the signature on a vibecheck report, and explains the badge levels
