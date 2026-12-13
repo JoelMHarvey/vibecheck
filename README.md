@@ -50,10 +50,12 @@ vibecheck /path/to/your/app
        environment variable named STRIPE_SECRET_KEY, ..."
 ```
 
-## What it checks (v0.1)
+## What it checks
 
-**Leaked secrets** — Anthropic, OpenAI, Stripe (live vs test), AWS, Google,
-GitHub, Slack, and Telegram keys/tokens; private key files; MongoDB/Postgres
+**Leaked secrets** — Anthropic, OpenAI, OpenRouter, Hugging Face, Groq, xAI,
+Replicate, Perplexity, Stripe (live vs test), AWS, Google, GitHub, GitLab,
+npm, SendGrid, Twilio, Slack and Telegram keys/tokens; Slack and Discord
+webhook URLs; private key files; MongoDB/Postgres/MySQL/Redis/RabbitMQ
 connection strings with embedded passwords; hardcoded JWTs and passwords.
 Secrets found in browser-served files are escalated, because a key in
 frontend code is a key every visitor has. Matched secrets are always
@@ -61,16 +63,31 @@ redacted in reports.
 
 **Supabase-aware** — hardcoded JWTs get their payload decoded: a
 `service_role` key (bypasses all Row Level Security) is flagged **critical**,
-while an `anon` key produces an informational reminder to verify RLS.
+while an `anon` key produces an informational reminder to verify RLS. The
+migrations under `supabase/` are read together: a public table no migration
+ever enables RLS on, `disable row level security`, and a policy whose write
+condition is just `true` are each flagged.
+
+**Firebase-aware** — security rules that let anyone write, and the
+"test mode" rules that leave the database open until a date.
 
 **Vibe-coding architecture mistakes** — `dangerouslyAllowBrowser: true`,
 LLM APIs called directly from frontend code, secrets stored in
 `VITE_`/`NEXT_PUBLIC_`/`REACT_APP_` variables (which compile into the public
-bundle), `.env` files not covered by `.gitignore`.
+bundle), `.env` files not covered by `.gitignore`, Stripe webhook handlers
+with no signature check.
 
-**Classic web vulnerabilities** — SQL built by string interpolation, shell
-commands built from variables, `innerHTML`/XSS patterns, `eval()`, CORS open
-to every origin, debug mode left on, TLS verification disabled.
+**Classic web vulnerabilities** — SQL built by string interpolation, NoSQL
+queries built from the request body, shell commands built from variables,
+`innerHTML`/XSS patterns, `eval()`, fetching or redirecting to a URL the user
+chose (SSRF, open redirect), file paths from the request, `pickle`/`yaml.load`
+on untrusted data, JWTs accepted unverified, passwords hashed with MD5/SHA-1,
+secrets made with `Math.random()`, cookies with HttpOnly or Secure off, CORS
+open to every origin, debug mode left on, TLS verification disabled.
+
+**CI supply chain** — GitHub Actions workflows that check out a pull
+request's code under `pull_request_target`, or paste an issue or PR title
+into a `run:` script.
 
 **Sensible about false positives** — placeholder values (`your-key-here`,
 `sk-ant-xxxx…`) are ignored; secrets *inside* a gitignored `.env` file are
@@ -86,9 +103,11 @@ running app regardless of how it was built:
 vibecheck --url https://myapp.com
 ```
 
-It looks for a publicly readable `.env` / `.git` / AWS credentials file,
-published JavaScript **source maps** (which reconstruct your original
-code), missing security headers (HSTS, CSP, `X-Content-Type-Options`,
+It reads the JavaScript the home page loads (same-origin scripts and inline
+ones) for **secret keys**, and looks for a publicly readable `.env` (and
+`.env.production` / `.env.development`) / `.git` / AWS credentials file or a
+SQL **database dump**, published JavaScript **source maps** (which
+reconstruct your original code), missing security headers (HSTS, CSP, `X-Content-Type-Options`,
 `X-Frame-Options`), `Access-Control-Allow-Origin: *`, plain-HTTP serving,
 and sensitive paths advertised in `robots.txt`. Same scoring, same
 copy-paste fix prompts.

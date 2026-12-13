@@ -12,13 +12,15 @@ failed / timed out).
 
 from __future__ import annotations
 
+import re
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional
 from urllib.parse import urljoin, urlparse
 
-from .scanner import Finding, ScanResult, _finalize
+from .rules import JWT_RULE_ID, RULES, looks_like_placeholder
+from .scanner import Finding, ScanResult, _decode_jwt_role, _finalize
 
 # Paths that should never be readable on a deployed site. Each maps to a
 # (rule_id, title, severity, description, fix_prompt) tuple.
@@ -80,6 +82,27 @@ SENSITIVE_PATHS = {
         "immediately.",
     ),
 }
+
+# The same .env under the names build tools give it.
+for _variant in ("/.env.production", "/.env.development"):
+    SENSITIVE_PATHS[_variant] = SENSITIVE_PATHS["/.env"]
+
+# Database dumps left in the web root by a backup or a migration.
+_DUMP = (
+    "exposed-database-dump",
+    "Database dump is publicly downloadable",
+    "critical",
+    "A SQL dump of a database is served from your site. Anyone can download "
+    "every table in it — users, emails, password hashes, orders.",
+    "My deployed site serves a database dump (a .sql file) publicly. Remove it "
+    "from the web root and the deploy, make sure backups are written somewhere "
+    "the web server never serves, and remind me to treat everything in that "
+    "dump as leaked: tell affected users if it held personal data, and rotate "
+    "any credentials or tokens it contained.",
+)
+for _dump in ("/backup.sql", "/dump.sql", "/db.sql", "/database.sql"):
+    SENSITIVE_PATHS[_dump] = _DUMP
+_SQL_DUMP_RE = re.compile(r"(?i)\b(?:create\s+table|insert\s+into)\b")
 
 # Security response headers we expect on an HTML page, with the fix guidance.
 SECURITY_HEADERS = {
@@ -177,6 +200,20 @@ INLINE_URL_RULES = {
         "like Vercel/Netlify do this automatically once a domain is added) and "
         "redirect all HTTP traffic to HTTPS.",
     ),
+    "secret-in-live-bundle": (
+        "Secret key in the JavaScript your site serves",
+        "critical",
+        "The JavaScript your live site sends to every visitor contains a secret "
+        "key. Anyone can open DevTools, or download the file, and copy it — this "
+        "is how most leaked keys in AI-built apps are found.",
+        "My deployed site's JavaScript ({path}) contains a secret key (named in "
+        "this report). Move every call that uses it to server-side code (an API "
+        "route or edge function) that reads the key from an environment variable, "
+        "make the frontend call that route instead, and check no VITE_, "
+        "NEXT_PUBLIC_ or REACT_APP_ variable holds a secret. Then remind me to "
+        "revoke the key at its provider and make a new one, because it has been "
+        "exposed.",
+    ),
     "site-unreachable": (
         "Site could not be reached",
         "info",
@@ -267,9 +304,11 @@ def _check_sensitive_paths(base: str, fetch: Fetcher) -> List[Finding]:
         if not _looks_like_real_file(resp):
             continue
         # For .env-style files, confirm it smells like key=value, not a page.
-        if path.endswith((".env", ".env.local", "credentials")):
+        if "/.env" in path or path.endswith("credentials"):
             if "=" not in resp.text[:500]:
                 continue
+        if path.endswith(".sql") and not _SQL_DUMP_RE.search(resp.text[:20000]):
+            continue
         findings.append(_finding(rule_id, title, severity, path, desc, fix,
                                  f"GET {path} returned 200 with file-like content"))
     return findings
@@ -295,6 +334,59 @@ def _check_source_maps(base: str, home: Response, fetch: Fetcher) -> List[Findin
                 f"GET {urlparse(map_url).path} returned a valid source map",
             ))
             break  # one is enough to make the point
+    return findings
+
+
+# Keys that are public by design (a Firebase or Maps browser key, a Supabase
+# anon key, a Stripe test key) or patterns too loose for minified code.
+_BUNDLE_SKIP = {"google-api-key", "stripe-test-key", "hardcoded-password", JWT_RULE_ID}
+_BUNDLE_RULES = [r for r in RULES if r.is_secret and r.id not in _BUNDLE_SKIP]
+_JWT_RE = next(r.pattern for r in RULES if r.id == JWT_RULE_ID)
+_SCRIPT_SRC_RE = re.compile(r"""<script\b[^>]*\bsrc=["']([^"']+)["']""", re.I)
+_INLINE_SCRIPT_RE = re.compile(r"<script\b(?![^>]*\bsrc=)[^>]*>(.*?)</script>", re.I | re.S)
+MAX_BUNDLES = 8
+
+
+def _same_origin_scripts(base: str, home: Response) -> List[str]:
+    host = urlparse(base).netloc
+    out: List[str] = []
+    for src in _SCRIPT_SRC_RE.findall(home.text):
+        url = urljoin(base + "/", src)
+        if urlparse(url).netloc == host and url not in out:
+            out.append(url)
+    return out[:MAX_BUNDLES]
+
+
+def _secrets_in(text: str) -> List[str]:
+    """Names of the secrets in a piece of shipped JavaScript, redacted."""
+    found: List[str] = []
+    for rule in _BUNDLE_RULES:
+        for match in rule.pattern.finditer(text):
+            if looks_like_placeholder(match.group(0)):
+                continue
+            found.append(f"{rule.title}: {match.group(0)[:6]}…[redacted]")
+            break
+    for match in _JWT_RE.finditer(text):
+        if _decode_jwt_role(match.group(0)) == "service_role":
+            found.append(f"Supabase service_role key: {match.group(0)[:6]}…[redacted]")
+            break
+    return found
+
+
+def _check_bundle_secrets(base: str, home: Response, fetch: Fetcher) -> List[Finding]:
+    """Read the JavaScript the homepage loads (and its inline scripts) for keys."""
+    findings: List[Finding] = []
+    inline = "\n".join(_INLINE_SCRIPT_RE.findall(home.text))
+    sources = [("/", inline)]
+    for url in _same_origin_scripts(base, home):
+        resp = fetch(url)
+        if resp is not None and resp.status == 200:
+            sources.append((urlparse(url).path or "/", resp.text))
+    for path, text in sources:
+        for name in _secrets_in(text):
+            finding = _inline_finding("secret-in-live-bundle", path, name)
+            finding.fix_prompt = finding.fix_prompt.format(path=path)
+            findings.append(finding)
     return findings
 
 
@@ -346,6 +438,7 @@ def scan_url(url: str, fetch: Fetcher, root_label: Optional[str] = None) -> Scan
 
     result.findings.extend(_check_sensitive_paths(base, fetch))
     result.findings.extend(_check_source_maps(base, home, fetch))
+    result.findings.extend(_check_bundle_secrets(base, home, fetch))
     result.findings.extend(_check_headers(base, home))
     result.findings.extend(_check_robots(base, fetch))
     return _finalize(result)
