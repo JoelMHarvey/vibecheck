@@ -1,7 +1,15 @@
 # Deploy psychosecurity.io to apps-01 on a push to main (JoelMHarvey/projects,
 # infra/deploy/README.md, "Other repos"). The DEPLOY_SSH_KEY secret's key may
 # deploy psychosecurity and nothing else.
+#
+# Mission Control's Deploys page starts this workflow too (its buttons, and
+# a Claude session through it), with an action and a request number. A
+# rollback, hold or release sends no code and waits in a queue of its own,
+# so it never waits behind a build.
 name: deploy
+# A run started by hand or by Mission Control is named for what it does; a
+# push keeps GitHub's own name for it, the commit's title.
+run-name: ${{ inputs.action && format('{0} {1}{2}', inputs.action, inputs.apps, inputs.request && format(' (request {0})', inputs.request) || '') || '' }}
 
 on:
   push:
@@ -10,9 +18,26 @@ on:
       - "**.md"
       - "docs/**"
   workflow_dispatch:
+    inputs:
+      apps:
+        description: "Apps, space-separated; empty for all of this repo's. One app only for rollback, hold and release"
+        default: ""
+      action:
+        description: "deploy; rebuild (Next.js apps); rollback to an image on the server; hold (nothing deploys); release"
+        type: choice
+        options: [deploy, rebuild, rollback, hold, release]
+        default: deploy
+      ref:
+        description: "deploy, rebuild: a commit already on the deploy branch (full sha), empty for the newest. rollback: the image tag to go back to"
+        default: ""
+      request:
+        description: "Mission Control's request number (the Deploys page sets it)"
+        default: ""
 
+# One deploy at a time. A rollback, hold or release waits only for another
+# one on the same app.
 concurrency:
-  group: deploy-apps-01
+  group: ${{ contains(fromJSON('["rollback", "hold", "release"]'), inputs.action) && format('switch-{0}', inputs.apps) || 'deploy-apps-01' }}
   cancel-in-progress: false
 
 permissions:
@@ -37,6 +62,59 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
+        with:
+          # A deploy started by hand needs history, to check its commit is on
+          # the deploy branch. A push sends its own commit, and a rollback,
+          # hold or release sends none.
+          fetch-depth: ${{ (github.event_name == 'push' || contains(fromJSON('["rollback", "hold", "release"]'), inputs.action)) && 1 || 0 }}
+
+      - name: What to deploy
+        id: plan
+        env:
+          BRANCH: ${{ github.event.repository.default_branch }}
+          EVENT: ${{ github.event_name }}
+          REQUESTED: ${{ inputs.apps }}
+          ACTION: ${{ inputs.action || 'deploy' }}
+          REF: ${{ inputs.ref }}
+          REQUEST: ${{ inputs.request }}
+        run: |
+          set -euo pipefail
+          # Only the deploy branch's code and its copy of this file: a run
+          # started by hand on another branch would deploy what was never merged.
+          [ "$GITHUB_REF" = "refs/heads/$BRANCH" ] || { echo "::error::deploys run from $BRANCH only (this is $GITHUB_REF)"; exit 1; }
+          [[ "$REQUEST" =~ ^[0-9]{0,15}$ ]] || { echo "::error::bad request number"; exit 1; }
+          sha="$GITHUB_SHA"; switch=no
+          case "$ACTION" in
+            deploy|rebuild)
+              if [ -n "$REF" ]; then
+                [[ "$REF" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::ref must be a full 40-character commit"; exit 1; }
+                git merge-base --is-ancestor "$REF" "$GITHUB_SHA" 2>/dev/null \
+                  || { echo "::error::$REF is not on $BRANCH, so it is not deployed"; exit 1; }
+                sha="$REF"
+              elif [ "$EVENT" = workflow_dispatch ]; then
+                # No commit named: the branch as it is now, not as it was when
+                # the run was asked for, so an older commit never goes over a
+                # newer one.
+                git fetch --quiet origin "$BRANCH"
+                sha=$(git rev-parse "origin/$BRANCH")
+                git merge-base --is-ancestor "$GITHUB_SHA" "$sha" || { echo "::error::$BRANCH moved backwards"; exit 1; }
+              fi ;;
+            rollback)
+              [[ "$REF" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] || { echo "::error::rollback needs the image tag to go back to, in ref"; exit 1; }
+              switch=yes ;;
+            hold|release) switch=yes ;;
+            *) echo "::error::unknown action $ACTION"; exit 1 ;;
+          esac
+          # shellcheck disable=SC2086 # a list of names, split on purpose
+          set -- ${REQUESTED:-$APPS}
+          for app in "$@"; do
+            [[ "$app" =~ ^[a-z0-9][a-z0-9-]{0,40}$ ]] && [[ " $APPS " == *" $app "* ]] \
+              || { echo "::error::$app is not one of this repo's apps ($APPS)"; exit 1; }
+          done
+          [ "$switch" = no ] || [ "$#" = 1 ] || { echo "::error::$ACTION takes one app"; exit 1; }
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "switch=$switch" >> "$GITHUB_OUTPUT"
+          echo "apps=$*" >> "$GITHUB_OUTPUT"
 
       - name: SSH key
         env:
@@ -49,20 +127,50 @@ jobs:
           [ -n "$DEPLOY_HOST" ] && [ -n "$KNOWN_HOST" ] || { echo "::error::the DEPLOY_HOST and DEPLOY_KNOWN_HOST repository variables aren't both set"; exit 1; }
           printf '%s\n' "$KNOWN_HOST" > ~/.ssh/known_hosts
 
+      - name: Rollback, hold or release
+        if: steps.plan.outputs.switch == 'yes'
+        env:
+          APP: ${{ steps.plan.outputs.apps }}
+          ACTION: ${{ inputs.action }}
+          REF: ${{ inputs.ref }}
+          REQUEST: ${{ inputs.request }}
+        run: |
+          set -euo pipefail
+          words="$ACTION $APP"
+          [ "$ACTION" != rollback ] || words="$words $REF"
+          [ -z "$REQUEST" ] || words="$words req=$REQUEST"
+          # shellcheck disable=SC2086 # each word was checked in "What to deploy"
+          ssh -i ~/.ssh/deploy -o BatchMode=yes -o ServerAliveInterval=30 ops@"$DEPLOY_HOST" $words </dev/null
+          echo "- $APP: $ACTION done" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Deploy
+        if: steps.plan.outputs.switch == 'no'
+        env:
+          APPS: ${{ steps.plan.outputs.apps }}
+          SHA: ${{ steps.plan.outputs.sha }}
+          ACTION: ${{ inputs.action || 'deploy' }}
+          REQUEST: ${{ inputs.request }}
         run: |
           set -uo pipefail
-          if [ "$APP_DIR" = . ]; then tree="$GITHUB_SHA"; else tree="$GITHUB_SHA:$APP_DIR"; fi
+          more=""
+          [ "$ACTION" != rebuild ] || more="rebuild"
+          [ -z "$REQUEST" ] || more="$more req=$REQUEST"
+          if [ "$APP_DIR" = . ]; then tree="$SHA"; else tree="$SHA:$APP_DIR"; fi
           failed=""
           for app in $APPS; do
             echo "::group::$app"
-            if git archive "$tree" | ssh -i ~/.ssh/deploy -o BatchMode=yes -o ServerAliveInterval=30 \
-                 ops@"$DEPLOY_HOST" deploy "$app" "$GITHUB_SHA"; then
-              echo "- $app: deployed" >> "$GITHUB_STEP_SUMMARY"
-            else
-              echo "- $app: **failed** (the server kept the previous version)" >> "$GITHUB_STEP_SUMMARY"
-              failed="$failed $app"
-            fi
+            rc=0
+            # shellcheck disable=SC2086 # $more is "rebuild" and a checked request number, or nothing
+            git archive "$tree" | ssh -i ~/.ssh/deploy -o BatchMode=yes -o ServerAliveInterval=30 \
+              ops@"$DEPLOY_HOST" deploy "$app" "$SHA" $more || rc=$?
+            case "$rc" in
+              0) echo "- $app: deployed" >> "$GITHUB_STEP_SUMMARY" ;;
+              # deploy-app's code for "this app is held": nothing was switched, and nothing is wrong.
+              75) echo "- $app: **held**, not deployed (release it on Mission Control's Deploys page)" >> "$GITHUB_STEP_SUMMARY"
+                  echo "::warning::$app is held, so this was not deployed" ;;
+              *) echo "- $app: **failed** (the server kept the previous version)" >> "$GITHUB_STEP_SUMMARY"
+                 failed="$failed $app" ;;
+            esac
             echo "::endgroup::"
           done
           [ -z "$failed" ] || { echo "::error::failed:$failed"; exit 1; }
