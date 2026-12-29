@@ -1,5 +1,6 @@
 # Automatic dependency updates. Weekly; minor and patch updates arrive as one
-# pull request per ecosystem, majors one at a time, at most three open each.
+# pull request per ecosystem, at most three open each. Majors are ignored, except
+# for GitHub Actions; security updates always come.
 version: 2
 updates:
   - package-ecosystem: pip
@@ -14,6 +15,11 @@ updates:
       pip-minor-patch:
         patterns: ["*"]
         update-types: [minor, patch]
+    ignore:
+      # Majors are planned work, not routine updates: each needs its own test.
+      # update-types limits this to version updates; security updates still come.
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: docker
     directory: "/"
     schedule:
@@ -26,6 +32,14 @@ updates:
       docker-minor-patch:
         patterns: ["*"]
         update-types: [minor, patch]
+    ignore:
+      # Majors are planned work, not routine updates: each needs its own test.
+      # update-types limits this to version updates; security updates still come.
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+      # Python 3.x to 3.y counts as "minor" but is a major upgrade in practice.
+      - dependency-name: "python"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
