@@ -26,12 +26,17 @@ Two things check `/api/health` and tell Joel when the site is down:
 - **The private watch** (`infra/private-watch` in projects), every 5 minutes.
   It runs on Cloudflare, so it still works when apps-01 is down. After two
   failed checks in a row, about 10 minutes, it emails "psychosecurity.io is
-  down". On the first good check it emails "psychosecurity.io is back".
-- **Mission Control** (`ops/` in projects), every hour. It raises an alert
-  after two failed checks in a row, so it can take about two hours. The alert goes
-  to the support console, which tells Joel, or straight to email if the
-  console does not take it. Mission Control is on apps-01 too, so it says
+  down". On the first good check it emails "psychosecurity.io is back". These
+  emails come at any hour. It also tells the support console what is down, if
+  its console settings are set (on the running worker: not verified).
+- **Mission Control** (`ops/` in projects), every hour. After two failed
+  checks in a row, so within about two hours, it tells the support console, or
+  sends an email itself if the console does not take the alert. The console
+  waits a little before it tells Joel, and can hold an alert that comes at
+  night until the morning. Mission Control is on apps-01 too, so it says
   nothing when the whole server is down.
+
+So the private watch's email is the one to count on, above all at night.
 
 A crashed function prints a traceback to the container log, and sends it to
 GlitchTip when `SENTRY_DSN` is set in `/etc/psychosecurity/app.env`. It was
@@ -106,8 +111,16 @@ that came up healthy but is wrong, use one of these:
 - **On GitHub:** revert the commit on `main`. The revert is a push to `main`,
   so it deploys, unless the app is held. It keeps `main` and the server the
   same.
-- **On the server,** when it cannot wait for a build and Mission Control is
-  not there:
+- **When Mission Control is not there** and it cannot wait for a build: GitHub,
+  Actions, "deploy", "Run workflow" on `main`, with the app `psychosecurity`,
+  the action `rollback` and the image tag (the first 12 characters of the
+  commit) in `ref`. Or, on the server,
+  `sudo deploy-app rollback psychosecurity <tag>`. Both check that the old
+  version is healthy, put the running one back if it is not, and hold the
+  app, so finish as for Mission Control: revert, Release, Deploy.
+- **By hand on the server,** only if none of those work. This does not put
+  the running version back if the old one is unhealthy, and does not hold the
+  app:
 
   ```bash
   cd /srv/psychosecurity
