@@ -3,7 +3,9 @@
 For whoever has to fix the site. Written 21 November 2026 from this repo, the
 family's infra kit (JoelMHarvey/projects, `infra/`) and the readiness audit of
 the same day. Nothing here was checked on the server itself; where a fact can
-only be known there, it says "not verified".
+only be known there, it says "not verified". The parts on who is told and on
+Mission Control's Deploys page were added on 2 January 2027 from the code in
+projects (`infra/private-watch`, `ops/`, `infra/deploy/README.md`).
 
 ## What runs where
 
@@ -19,10 +21,26 @@ only be known there, it says "not verified".
 | Database | none. Nothing is stored |
 | DNS | GoDaddy, `psychosecurity.io` and `www` |
 
-Nobody is told when the site is down: it is on no watch (audit, 21 November
-2026). A crashed function prints a traceback to the container log, and sends
-it to GlitchTip once `SENTRY_DSN` is set in `/etc/psychosecurity/app.env`.
-Until then the container log is the only place.
+Two things check `/api/health` and tell Joel when the site is down:
+
+- **The private watch** (`infra/private-watch` in projects), every 5 minutes.
+  It runs on Cloudflare, so it still works when apps-01 is down. After two
+  failed checks in a row, about 10 minutes, it emails "psychosecurity.io is
+  down". On the first good check it emails "psychosecurity.io is back". These
+  emails come at any hour. It also tells the support console what is down, if
+  its console settings are set (on the running worker: not verified).
+- **Mission Control** (`ops/` in projects), every hour. After two failed
+  checks in a row, so within about two hours, it tells the support console, or
+  sends an email itself if the console does not take the alert. The console
+  waits a little before it tells Joel, and can hold an alert that comes at
+  night until the morning. Mission Control is on apps-01 too, so it says
+  nothing when the whole server is down.
+
+So the private watch's email is the one to count on, above all at night.
+
+A crashed function prints a traceback to the container log, and sends it to
+GlitchTip when `SENTRY_DSN` is set in `/etc/psychosecurity/app.env`. It was
+set on 23 November 2026, and a test error from the server arrived that day.
 
 ## It is down
 
@@ -40,7 +58,8 @@ Check in this order.
 2. **Was it a deploy?** GitHub, Actions, "deploy": the last run and its
    summary. A deploy that does not come up healthy within three minutes puts
    the previous version back by itself and the job fails, so a red run
-   usually means the old version is still serving.
+   usually means the old version is still serving. A green run whose summary
+   says "held" deployed nothing: see "Hold and release" below.
 3. **The container.** On the server, as `ops`:
 
    ```bash
@@ -71,7 +90,8 @@ Check in this order.
    Nothing is lost by a restart: there is no database. Without a KV store the
    rate-limit counters and the daily spending caps start again from zero.
 7. **Redeploy.** GitHub, Actions, "deploy", "Run workflow" on `main`. If the
-   server already runs that commit it says so and changes nothing.
+   server already runs that commit it says so and changes nothing. Mission
+   Control's Deploy button starts the same workflow.
 
 If only the visibility check is failing, look at the Anthropic and Serper
 accounts first: a key over its spending limit or revoked shows as errors in
@@ -81,12 +101,26 @@ those errors: not verified.
 ## Roll back a deploy
 
 A failed deploy rolls itself back (step 2 above). To go back from a deploy
-that came up healthy but is wrong, either:
+that came up healthy but is wrong, use one of these:
 
+- **On Mission Control's Deploys page:** open psychosecurity.io and choose "go
+  back to this" beside an earlier version. It builds nothing, so it is the
+  quickest way. It also holds the app, so nothing deploys until you release
+  it. Revert the commit on `main` while the app is held, then press Release,
+  then Deploy.
 - **On GitHub:** revert the commit on `main`. The revert is a push to `main`,
-  so it deploys. This is the usual way, and it keeps `main` and the server
-  the same.
-- **On the server,** when it cannot wait for a build:
+  so it deploys, unless the app is held. It keeps `main` and the server the
+  same.
+- **When Mission Control is not there** and it cannot wait for a build: GitHub,
+  Actions, "deploy", "Run workflow" on `main`, with the app `psychosecurity`,
+  the action `rollback` and the image tag (the first 12 characters of the
+  commit) in `ref`. Or, on the server,
+  `sudo deploy-app rollback psychosecurity <tag>`. Both check that the old
+  version is healthy, put the running one back if it is not, and hold the
+  app, so finish as for Mission Control: revert, Release, Deploy.
+- **By hand on the server,** only if none of those work. This does not put
+  the running version back if the old one is unhealthy, and does not hold the
+  app:
 
   ```bash
   cd /srv/psychosecurity
@@ -101,6 +135,18 @@ that came up healthy but is wrong, either:
 
 There are no migrations and no stored data, so a rollback has nothing to undo
 beyond the code.
+
+### Hold and release
+
+Both are buttons on the same Deploys page. They are also actions in the
+"deploy" workflow's "Run workflow" form on GitHub, with the app
+`psychosecurity`; `rollback` is there too and needs the image tag in `ref`.
+
+- **Hold:** nothing deploys to the site until it is released. A push to `main`
+  still runs the workflow, which ends green and says "held, not deployed".
+- **Release:** takes the hold off. It deploys nothing by itself. What was
+  merged during the hold goes out with the next deploy, so press Deploy if it
+  should go now.
 
 ## Restore `/etc/psychosecurity`
 
